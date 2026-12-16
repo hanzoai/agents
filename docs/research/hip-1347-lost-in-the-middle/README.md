@@ -1,6 +1,8 @@
 # HIP-1347 Research Report: Evidence-Ordering Robustness & Context Packing ("Lost in the Middle")
 
-- **Tracking Issue**: `hanzoai/agents#76` (`hip-1347`, `research`, `p2`, `test`)
+- **Tracking Issue**: `hanzoai/agents#76` (`hip-1347`, `research`, `p2`, `test`) / `hanzoai/agents#83` (Bounty #29 SDK Integration)
+- **Production SDK Module**: [`sdk/python/hanzo_agents/context_packing.py`](../../../sdk/python/hanzo_agents/context_packing.py) (wired into `AIConfig.pack_context` and `ScopedMemoryClient.search_packed`; docs in [`sdk/python/docs/context_packing.md`](../../../sdk/python/docs/context_packing.md))
+- **SDK Integration Tests**: [`sdk/python/tests/test_context_packing_sdk.py`](../../../sdk/python/tests/test_context_packing_sdk.py)
 - **Benchmark Package**: [`sdk/python/benchmarks/lost_in_the_middle/`](../../../sdk/python/benchmarks/lost_in_the_middle/)
 - **Test Suite**: [`sdk/python/tests/test_lost_in_the_middle_benchmark.py`](../../../sdk/python/tests/test_lost_in_the_middle_benchmark.py)
 - **Measured Artifacts**: [`score_table.md`](./score_table.md) | [`raw_results.json`](./raw_results.json)
