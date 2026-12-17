@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,11 +20,11 @@ import (
 	"github.com/hanzoai/agents/control-plane/internal/events"
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
-	"github.com/boltdb/bolt"
 	"github.com/hanzoai/orm/relational"
 	"github.com/hanzoai/sqlite"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // Import pgx driver for PostgreSQL
+	"github.com/luxfi/zapdb"
 )
 
 // Custom error types for data integrity issues
@@ -422,7 +421,7 @@ type DBTX interface {
 }
 
 // LocalStorage implements the StorageProvider and CacheProvider interfaces
-// using SQLite for structured data and BoltDB for key-value data (memory).
+// using SQLite for structured data and ZapDB for key-value data (memory).
 //
 // CONCURRENCY MODEL:
 // - SQLite is configured with WAL (Write-Ahead Logging) mode for optimal concurrency
@@ -433,7 +432,11 @@ type DBTX interface {
 type LocalStorage struct {
 	db                        *sqlDatabase
 	engine                    *relational.Engine                        // relational engine sharing db's pool
-	kvStore                   *bolt.DB                                  // BoltDB for key-value (memory)
+	kvStore                   *zapdb.DB                                 // ZapDB for key-value (memory)
+	eventSeq                  *zapdb.Sequence                           // Monotonic event sequence in ZapDB
+	eventCleanupOnce          sync.Once
+	stopCh                    chan struct{}
+	stopOnce                  sync.Once
 	cache                     *sync.Map                                 // In-memory cache for hot data
 	subscribers               map[string][]chan types.MemoryChangeEvent // Local pub/sub
 	mu                        sync.RWMutex
@@ -453,6 +456,7 @@ func NewLocalStorage(config LocalStorageConfig) *LocalStorage {
 		mode:                      "local",
 		config:                    config,
 		vectorMetric:              VectorDistanceCosine,
+		stopCh:                    make(chan struct{}),
 		cache:                     &sync.Map{},
 		subscribers:               make(map[string][]chan types.MemoryChangeEvent),
 		eventBus:                  events.NewExecutionEventBus(),
@@ -466,6 +470,7 @@ func NewPostgresStorage(config PostgresStorageConfig) *LocalStorage {
 		mode:                      "postgres",
 		postgresConfig:            config,
 		vectorMetric:              VectorDistanceCosine,
+		stopCh:                    make(chan struct{}),
 		cache:                     &sync.Map{},
 		subscribers:               make(map[string][]chan types.MemoryChangeEvent),
 		eventBus:                  events.NewExecutionEventBus(),
@@ -473,7 +478,7 @@ func NewPostgresStorage(config PostgresStorageConfig) *LocalStorage {
 	}
 }
 
-// Initialize sets up the SQLite and BoltDB databases.
+// Initialize sets up the SQLite and ZapDB databases.
 func (ls *LocalStorage) Initialize(ctx context.Context, config StorageConfig) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("context cancelled during initialization: %w", err)
@@ -575,17 +580,44 @@ func (ls *LocalStorage) initializeSQLite(ctx context.Context) error {
 
 	go ls.periodicWALCheckpoint()
 
-	kvStore, err := bolt.Open(ls.config.KVStorePath, 0600, &bolt.Options{Timeout: 1 * time.Second})
+	kvStore, eventSeq, err := openZapKVStore(ls.config.KVStorePath)
 	if err != nil {
-		return fmt.Errorf("failed to open BoltDB database: %w", err)
+		return fmt.Errorf("failed to open ZapDB database: %w", err)
 	}
 	ls.kvStore = kvStore
+	ls.eventSeq = eventSeq
 
 	if err := ls.createSchema(ctx); err != nil {
 		return fmt.Errorf("failed to create local storage schema: %w", err)
 	}
 
 	return nil
+}
+
+func openZapKVStore(kvPath string) (*zapdb.DB, *zapdb.Sequence, error) {
+	if kvPath == "" {
+		return nil, nil, fmt.Errorf("KV store path is empty")
+	}
+	kvDir := kvPath
+	if info, err := os.Stat(kvDir); err == nil && !info.IsDir() {
+		// Preserve legacy single-file stores (e.g. previous BoltDB files) by opening
+		// the directory-backed ZapDB store alongside it.
+		kvDir = kvPath + ".zapdb"
+	}
+	if err := os.MkdirAll(kvDir, 0700); err != nil {
+		return nil, nil, fmt.Errorf("failed to create ZapDB directory %s: %w", kvDir, err)
+	}
+	opts := zapdb.DefaultOptions(kvDir).WithLogger(nil)
+	db, err := zapdb.Open(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	seq, err := db.GetSequence([]byte("seq:events"), 100)
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, fmt.Errorf("failed to open event sequence: %w", err)
+	}
+	return db, seq, nil
 }
 
 func resolveEnvInt(key string, fallback int) int {
@@ -894,17 +926,32 @@ func (ls *LocalStorage) createSchema(ctx context.Context) error {
 	return nil
 }
 
+var validMemoryScopes = map[string]struct{}{
+	"workflow": {},
+	"session":  {},
+	"actor":    {},
+	"reasoner": {},
+	"global":   {},
+}
+
+func validateMemoryScope(scope string) error {
+	if _, ok := validMemoryScopes[scope]; !ok {
+		return fmt.Errorf("ZapDB scope '%s' not found", scope)
+	}
+	return nil
+}
+
+func memoryZapKey(scope, scopeID, key string) []byte {
+	return []byte(fmt.Sprintf("mem:%s:%s:%s", scope, scopeID, key))
+}
+
+func memoryZapPrefix(scope, scopeID string) []byte {
+	return []byte(fmt.Sprintf("mem:%s:%s:", scope, scopeID))
+}
+
 func (ls *LocalStorage) initializeMemoryBuckets() error {
-	if err := ls.kvStore.Update(func(tx *bolt.Tx) error {
-		scopes := []string{"workflow", "session", "actor", "reasoner", "global"}
-		for _, scope := range scopes {
-			if _, err := tx.CreateBucketIfNotExists([]byte(scope)); err != nil {
-				return fmt.Errorf("failed to create BoltDB bucket '%s': %w", scope, err)
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
+	if ls.kvStore == nil {
+		return fmt.Errorf("ZapDB store is not initialized")
 	}
 	return nil
 }
@@ -1677,11 +1724,17 @@ func sanitizeFTS5Query(query string) string {
 	return `"` + sanitized + `"`
 }
 
-// Close closes the SQLite and BoltDB connections.
+// Close closes the SQLite and ZapDB connections.
 func (ls *LocalStorage) Close(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("context cancelled during close: %w", err)
 	}
+
+	ls.stopOnce.Do(func() {
+		if ls.stopCh != nil {
+			close(ls.stopCh)
+		}
+	})
 
 	if ls.db != nil {
 		if err := ls.db.Close(); err != nil {
@@ -1689,10 +1742,17 @@ func (ls *LocalStorage) Close(ctx context.Context) error {
 		}
 	}
 	ls.engine = nil
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
+	if ls.eventSeq != nil {
+		_ = ls.eventSeq.Release()
+		ls.eventSeq = nil
+	}
 	if ls.kvStore != nil {
 		if err := ls.kvStore.Close(); err != nil {
-			return fmt.Errorf("failed to close BoltDB database: %w", err)
+			return fmt.Errorf("failed to close ZapDB database: %w", err)
 		}
+		ls.kvStore = nil
 	}
 	return nil
 }
@@ -1726,17 +1786,20 @@ func (ls *LocalStorage) HealthCheck(ctx context.Context) error {
 		}
 	}
 
-	if ls.kvStore != nil {
+	ls.mu.RLock()
+	kv := ls.kvStore
+	ls.mu.RUnlock()
+	if kv != nil {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("context cancelled before BoltDB health check: %w", err)
+			return fmt.Errorf("context cancelled before ZapDB health check: %w", err)
 		}
-		if err := ls.kvStore.View(func(tx *bolt.Tx) error {
-			if tx == nil {
-				return fmt.Errorf("BoltDB transaction is nil")
+		if err := kv.View(func(txn *zapdb.Txn) error {
+			if txn == nil {
+				return fmt.Errorf("ZapDB transaction is nil")
 			}
 			return nil
 		}); err != nil {
-			return fmt.Errorf("BoltDB health check failed: %w", err)
+			return fmt.Errorf("ZapDB health check failed: %w", err)
 		}
 	}
 	return nil
@@ -3611,50 +3674,46 @@ func (ls *LocalStorage) QuerySessions(ctx context.Context, filters types.Session
 	return sessions, nil
 }
 
-// SetMemory stores a memory record in BoltDB.
+// SetMemory stores a memory record in ZapDB.
 func (ls *LocalStorage) SetMemory(ctx context.Context, memory *types.Memory) error {
 	if ls.mode == "postgres" {
 		return ls.setMemoryPostgres(ctx, memory)
 	}
 
-	// Fast-fail check for BoltDB operations since BoltDB doesn't support mid-flight cancellation
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("context cancelled before BoltDB SetMemory operation: %w", err)
+		return fmt.Errorf("context cancelled before ZapDB SetMemory operation: %w", err)
+	}
+	if err := validateMemoryScope(memory.Scope); err != nil {
+		return err
 	}
 
-	return ls.kvStore.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(memory.Scope))
-		if bucket == nil {
-			return fmt.Errorf("BoltDB bucket '%s' not found", memory.Scope)
-		}
+	data, err := json.Marshal(memory)
+	if err != nil {
+		return fmt.Errorf("failed to marshal memory: %w", err)
+	}
 
-		key := fmt.Sprintf("%s:%s", memory.ScopeID, memory.Key)
-		data, err := json.Marshal(memory)
-		if err != nil {
-			return fmt.Errorf("failed to marshal memory: %w", err)
-		}
-
-		// Store in BoltDB
-		if err := bucket.Put([]byte(key), data); err != nil {
-			return fmt.Errorf("failed to put memory in BoltDB: %w", err)
+	return ls.kvStore.Update(func(txn *zapdb.Txn) error {
+		if err := txn.Set(memoryZapKey(memory.Scope, memory.ScopeID, memory.Key), data); err != nil {
+			return fmt.Errorf("failed to put memory in ZapDB: %w", err)
 		}
 
 		// Update cache
-		ls.cache.Store(fmt.Sprintf("%s:%s", memory.Scope, key), memory)
-
+		ls.cache.Store(fmt.Sprintf("%s:%s:%s", memory.Scope, memory.ScopeID, memory.Key), memory)
 		return nil
 	})
 }
 
-// GetMemory retrieves a memory record from BoltDB or cache.
+// GetMemory retrieves a memory record from ZapDB or cache.
 func (ls *LocalStorage) GetMemory(ctx context.Context, scope, scopeID, key string) (*types.Memory, error) {
 	if ls.mode == "postgres" {
 		return ls.getMemoryPostgres(ctx, scope, scopeID, key)
 	}
 
-	// Fast-fail check for BoltDB operations since BoltDB doesn't support mid-flight cancellation
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("context cancelled before BoltDB GetMemory operation: %w", err)
+		return nil, fmt.Errorf("context cancelled before ZapDB GetMemory operation: %w", err)
+	}
+	if err := validateMemoryScope(scope); err != nil {
+		return nil, err
 	}
 
 	cacheKey := fmt.Sprintf("%s:%s:%s", scope, scopeID, key)
@@ -3665,23 +3724,22 @@ func (ls *LocalStorage) GetMemory(ctx context.Context, scope, scopeID, key strin
 	}
 
 	var memory *types.Memory
-	err := ls.kvStore.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(scope))
-		if bucket == nil {
-			return fmt.Errorf("BoltDB bucket '%s' not found", scope)
+	err := ls.kvStore.View(func(txn *zapdb.Txn) error {
+		item, err := txn.Get(memoryZapKey(scope, scopeID, key))
+		if err != nil {
+			if errors.Is(err, zapdb.ErrKeyNotFound) {
+				return fmt.Errorf("memory with key '%s' not found in scope '%s' for ID '%s'", key, scope, scopeID)
+			}
+			return fmt.Errorf("failed to get memory from ZapDB: %w", err)
 		}
-
-		boltKey := fmt.Sprintf("%s:%s", scopeID, key)
-		data := bucket.Get([]byte(boltKey))
-		if data == nil {
-			return fmt.Errorf("memory with key '%s' not found in scope '%s' for ID '%s'", key, scope, scopeID)
-		}
-
-		memory = &types.Memory{}
-		if err := json.Unmarshal(data, memory); err != nil {
-			return fmt.Errorf("failed to unmarshal memory from BoltDB: %w", err)
-		}
-		return nil
+		return item.Value(func(data []byte) error {
+			m := &types.Memory{}
+			if err := json.Unmarshal(data, m); err != nil {
+				return fmt.Errorf("failed to unmarshal memory from ZapDB: %w", err)
+			}
+			memory = m
+			return nil
+		})
 	})
 
 	if err != nil {
@@ -3694,26 +3752,22 @@ func (ls *LocalStorage) GetMemory(ctx context.Context, scope, scopeID, key strin
 	return memory, nil
 }
 
-// DeleteMemory deletes a memory record from BoltDB and cache.
+// DeleteMemory deletes a memory record from ZapDB and cache.
 func (ls *LocalStorage) DeleteMemory(ctx context.Context, scope, scopeID, key string) error {
 	if ls.mode == "postgres" {
 		return ls.deleteMemoryPostgres(ctx, scope, scopeID, key)
 	}
 
-	// Fast-fail check for BoltDB operations since BoltDB doesn't support mid-flight cancellation
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("context cancelled before BoltDB DeleteMemory operation: %w", err)
+		return fmt.Errorf("context cancelled before ZapDB DeleteMemory operation: %w", err)
+	}
+	if err := validateMemoryScope(scope); err != nil {
+		return err
 	}
 
-	return ls.kvStore.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(scope))
-		if bucket == nil {
-			return fmt.Errorf("BoltDB bucket '%s' not found", scope)
-		}
-
-		boltKey := fmt.Sprintf("%s:%s", scopeID, key)
-		if err := bucket.Delete([]byte(boltKey)); err != nil {
-			return fmt.Errorf("failed to delete memory from BoltDB: %w", err)
+	return ls.kvStore.Update(func(txn *zapdb.Txn) error {
+		if err := txn.Delete(memoryZapKey(scope, scopeID, key)); err != nil {
+			return fmt.Errorf("failed to delete memory from ZapDB: %w", err)
 		}
 
 		// Delete from cache
@@ -3724,33 +3778,38 @@ func (ls *LocalStorage) DeleteMemory(ctx context.Context, scope, scopeID, key st
 	})
 }
 
-// ListMemory retrieves all memory records for a given scope and scope ID from BoltDB.
+// ListMemory retrieves all memory records for a given scope and scope ID from ZapDB.
 func (ls *LocalStorage) ListMemory(ctx context.Context, scope, scopeID string) ([]*types.Memory, error) {
 	if ls.mode == "postgres" {
 		return ls.listMemoryPostgres(ctx, scope, scopeID)
 	}
 
-	// Fast-fail check for BoltDB operations since BoltDB doesn't support mid-flight cancellation
 	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("context cancelled before BoltDB ListMemory operation: %w", err)
+		return nil, fmt.Errorf("context cancelled before ZapDB ListMemory operation: %w", err)
+	}
+	if err := validateMemoryScope(scope); err != nil {
+		return nil, err
 	}
 
 	memories := []*types.Memory{}
-	err := ls.kvStore.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(scope))
-		if bucket == nil {
-			return fmt.Errorf("BoltDB bucket '%s' not found", scope)
-		}
+	prefix := memoryZapPrefix(scope, scopeID)
+	err := ls.kvStore.View(func(txn *zapdb.Txn) error {
+		opts := zapdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
 
-		c := bucket.Cursor()
-
-		prefix := []byte(scopeID + ":")
-		for k, v := c.Seek(prefix); k != nil && bytes.HasPrefix(k, prefix); k, v = c.Next() {
-			memory := &types.Memory{}
-			if err := json.Unmarshal(v, memory); err != nil {
-				return fmt.Errorf("failed to unmarshal memory from BoltDB: %w", err)
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			if err := it.Item().Value(func(v []byte) error {
+				memory := &types.Memory{}
+				if err := json.Unmarshal(v, memory); err != nil {
+					return fmt.Errorf("failed to unmarshal memory from ZapDB: %w", err)
+				}
+				memories = append(memories, memory)
+				return nil
+			}); err != nil {
+				return err
 			}
-			memories = append(memories, memory)
 		}
 		return nil
 	})

@@ -116,7 +116,7 @@ func GetKVStorePath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dirs.DatabaseDir, "hanzo-agents.bolt"), nil
+	return filepath.Join(dirs.DatabaseDir, "hanzo-agents.zapdb"), nil
 }
 
 // GetAgentRegistryPath returns the path to the agent registry file

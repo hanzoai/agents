@@ -7,21 +7,16 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
-	"github.com/boltdb/bolt"
+	"github.com/luxfi/zapdb"
 )
 
 const (
-	eventsBucket    = "events"
+	eventsKeyPrefix = "events:"
 	defaultEventTTL = 48 * time.Hour // Default TTL for events
-)
-
-var (
-	cleanupOnce sync.Once
 )
 
 // StoreEvent saves a memory change event to the database.
@@ -35,38 +30,39 @@ func (ls *LocalStorage) StoreEvent(ctx context.Context, event *types.MemoryChang
 		return fmt.Errorf("context cancelled during store event: %w", err)
 	}
 
-	// Start cleanup process once
-	cleanupOnce.Do(func() {
+	// Start cleanup process once per instance
+	ls.eventCleanupOnce.Do(func() {
 		go ls.startEventCleanup()
 	})
 
-	return ls.kvStore.Update(func(tx *bolt.Tx) error {
-		// Check context cancellation during transaction
+	ls.mu.RLock()
+	kv := ls.kvStore
+	seq := ls.eventSeq
+	ls.mu.RUnlock()
+	if kv == nil || seq == nil {
+		return fmt.Errorf("ZapDB store is not initialized")
+	}
+
+	// Generate a 1-based monotonic ID matching previous BoltDB NextSequence behavior.
+	next, err := seq.Next()
+	if err != nil {
+		return fmt.Errorf("failed to generate event ID: %w", err)
+	}
+	id := next + 1
+	event.ID = fmt.Sprintf("%d", id)
+	event.Timestamp = time.Now().UTC()
+
+	eventJSON, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("failed to marshal event: %w", err)
+	}
+
+	return kv.Update(func(txn *zapdb.Txn) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("context cancelled during event transaction: %w", err)
 		}
-
-		b, err := tx.CreateBucketIfNotExists([]byte(eventsBucket))
-		if err != nil {
-			return fmt.Errorf("failed to create events bucket: %w", err)
-		}
-
-		// Generate a unique ID for the event
-		id, err := b.NextSequence()
-		if err != nil {
-			return fmt.Errorf("failed to generate event ID: %w", err)
-		}
-		event.ID = fmt.Sprintf("%d", id)
-		event.Timestamp = time.Now().UTC()
-
-		// Marshal the event to JSON
-		eventJSON, err := json.Marshal(event)
-		if err != nil {
-			return fmt.Errorf("failed to marshal event: %w", err)
-		}
-
-		// Store the event
-		return b.Put([]byte(event.ID), eventJSON)
+		key := []byte(fmt.Sprintf("%s%020d", eventsKeyPrefix, id))
+		return txn.Set(key, eventJSON)
 	})
 }
 
@@ -75,49 +71,62 @@ func (ls *LocalStorage) startEventCleanup() {
 	ticker := time.NewTicker(1 * time.Hour) // Clean up every hour
 	defer ticker.Stop()
 
-	for range ticker.C {
-		if ls.mode == "postgres" {
-			ls.cleanupExpiredEventsPostgres()
-		} else {
-			ls.cleanupExpiredEvents()
+	for {
+		select {
+		case <-ls.stopCh:
+			return
+		case <-ticker.C:
+			if ls.mode == "postgres" {
+				ls.cleanupExpiredEventsPostgres()
+			} else {
+				ls.cleanupExpiredEvents()
+			}
 		}
 	}
 }
 
 // cleanupExpiredEvents removes events older than the TTL.
 func (ls *LocalStorage) cleanupExpiredEvents() {
-	if ls.kvStore == nil {
+	ls.mu.RLock()
+	kv := ls.kvStore
+	ls.mu.RUnlock()
+	if kv == nil {
 		return
 	}
 
 	cutoff := time.Now().UTC().Add(-defaultEventTTL)
+	prefix := []byte(eventsKeyPrefix)
 
-	err := ls.kvStore.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(eventsBucket))
-		if b == nil {
-			return nil // No events bucket
-		}
+	err := kv.Update(func(txn *zapdb.Txn) error {
+		opts := zapdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
 
-		c := b.Cursor()
 		var keysToDelete [][]byte
-
-		// Find events to delete
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			var event types.MemoryChangeEvent
-			if err := json.Unmarshal(v, &event); err != nil {
-				// Delete corrupted events
-				keysToDelete = append(keysToDelete, k)
-				continue
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
+			item := it.Item()
+			var expired bool
+			if err := item.Value(func(v []byte) error {
+				var event types.MemoryChangeEvent
+				if err := json.Unmarshal(v, &event); err != nil {
+					expired = true
+					return nil
+				}
+				if event.Timestamp.Before(cutoff) {
+					expired = true
+				}
+				return nil
+			}); err != nil {
+				expired = true
 			}
-
-			if event.Timestamp.Before(cutoff) {
-				keysToDelete = append(keysToDelete, k)
+			if expired {
+				keysToDelete = append(keysToDelete, item.KeyCopy(nil))
 			}
 		}
 
-		// Delete expired events
 		for _, key := range keysToDelete {
-			if err := b.Delete(key); err != nil {
+			if err := txn.Delete(key); err != nil {
 				return fmt.Errorf("failed to delete expired event: %w", err)
 			}
 		}
@@ -126,8 +135,6 @@ func (ls *LocalStorage) cleanupExpiredEvents() {
 	})
 
 	if err != nil {
-		// Log error but don't crash the application
-		// In a production system, you might want to use a proper logger
 		fmt.Printf("Error cleaning up expired events: %v\n", err)
 	}
 }
@@ -143,25 +150,33 @@ func (ls *LocalStorage) GetEventHistory(ctx context.Context, filter types.EventF
 		return nil, fmt.Errorf("context cancelled during get event history: %w", err)
 	}
 
+	ls.mu.RLock()
+	kv := ls.kvStore
+	ls.mu.RUnlock()
+	if kv == nil {
+		return nil, fmt.Errorf("ZapDB store is not initialized")
+	}
+
 	var events []*types.MemoryChangeEvent
-	err := ls.kvStore.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket([]byte(eventsBucket))
-		if b == nil {
-			return nil // No events bucket, so no history
-		}
+	prefix := []byte(eventsKeyPrefix)
+	err := kv.View(func(txn *zapdb.Txn) error {
+		opts := zapdb.DefaultIteratorOptions
+		opts.Prefix = prefix
+		it := txn.NewIterator(opts)
+		defer it.Close()
 
-		c := b.Cursor()
-
-		// Iterate over all events and apply filters
-		for k, v := c.First(); k != nil; k, v = c.Next() {
-			// Check context cancellation during iteration
+		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
 			if err := ctx.Err(); err != nil {
 				return fmt.Errorf("context cancelled during event iteration: %w", err)
 			}
 
 			var event types.MemoryChangeEvent
-			if err := json.Unmarshal(v, &event); err != nil {
-				// Skip corrupted events
+			var unmarshalErr error
+			_ = it.Item().Value(func(v []byte) error {
+				unmarshalErr = json.Unmarshal(v, &event)
+				return nil
+			})
+			if unmarshalErr != nil {
 				continue
 			}
 
@@ -190,7 +205,8 @@ func (ls *LocalStorage) GetEventHistory(ctx context.Context, filter types.EventF
 				}
 			}
 
-			events = append(events, &event)
+			ev := event
+			events = append(events, &ev)
 		}
 
 		return nil
@@ -213,7 +229,7 @@ func (ls *LocalStorage) storeEventPostgres(ctx context.Context, event *types.Mem
 		return fmt.Errorf("context cancelled during store event: %w", err)
 	}
 
-	cleanupOnce.Do(func() {
+	ls.eventCleanupOnce.Do(func() {
 		go ls.startEventCleanup()
 	})
 
