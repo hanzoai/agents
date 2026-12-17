@@ -8,8 +8,8 @@ import (
 
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
-	"github.com/boltdb/bolt"
 	"github.com/google/uuid"
+	"github.com/luxfi/zapdb"
 )
 
 const (
@@ -28,7 +28,7 @@ func (ls *LocalStorage) AcquireLock(ctx context.Context, key string, timeout tim
 	}
 
 	var lock *types.DistributedLock
-	err := ls.kvStore.Update(func(tx *bolt.Tx) error {
+	err := ls.kvStore.Update(func(txn *zapdb.Txn) error {
 		// Implementation will be added here
 		return nil
 	})
@@ -49,7 +49,7 @@ func (ls *LocalStorage) ReleaseLock(ctx context.Context, lockID string) error {
 		return err
 	}
 
-	return ls.kvStore.Update(func(tx *bolt.Tx) error {
+	return ls.kvStore.Update(func(txn *zapdb.Txn) error {
 		// Implementation will be added here
 		return nil
 	})
@@ -67,7 +67,7 @@ func (ls *LocalStorage) RenewLock(ctx context.Context, lockID string) (*types.Di
 	}
 
 	var lock *types.DistributedLock
-	err := ls.kvStore.Update(func(tx *bolt.Tx) error {
+	err := ls.kvStore.Update(func(txn *zapdb.Txn) error {
 		// Implementation will be added here
 		return nil
 	})
@@ -89,7 +89,7 @@ func (ls *LocalStorage) GetLockStatus(ctx context.Context, key string) (*types.D
 	}
 
 	var lock *types.DistributedLock
-	err := ls.kvStore.View(func(tx *bolt.Tx) error {
+	err := ls.kvStore.View(func(txn *zapdb.Txn) error {
 		// Implementation will be added here
 		return nil
 	})

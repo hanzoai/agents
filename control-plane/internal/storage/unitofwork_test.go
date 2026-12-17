@@ -20,7 +20,7 @@ func setupTestDB(t *testing.T) (*LocalStorage, func()) {
 
 	// Remove existing files
 	os.Remove(dbPath)
-	os.Remove(kvPath)
+	os.RemoveAll(kvPath)
 
 	config := StorageConfig{
 		Local: LocalStorageConfig{
@@ -38,7 +38,7 @@ func setupTestDB(t *testing.T) (*LocalStorage, func()) {
 	cleanup := func() {
 		storage.Close(context.Background()) // Pass context
 		os.Remove(dbPath)
-		os.Remove(kvPath)
+		os.RemoveAll(kvPath)
 	}
 
 	return storage, cleanup
