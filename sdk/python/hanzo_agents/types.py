@@ -560,6 +560,67 @@ class AIConfig(BaseModel):
 
         return head + "\n…TRIMMED…\n" + tail
 
+    def pack_context(
+        self,
+        documents: Any,
+        *,
+        query: Optional[str] = None,
+        budget_tokens: Optional[int] = None,
+        untrusted_sources: bool = True,
+        dedup_threshold: float = 0.65,
+        diversity_floor: int = 0,
+        force_pack: bool = False,
+        deterministic_nonce: bool = False,
+        config: Optional[Any] = None,
+    ) -> Any:
+        """
+        Pack structured evidence documents into a budget-compliant, evidence-robust prompt.
+
+        Uses the HIP-1347 gated context-packing strategy (near-duplicate suppression,
+        strict token-budget selection, primacy/recency bookending, and nonce-isolated
+        XML boundary escaping) so downstream ``trim_by_chars`` never silently slices
+        middle evidence passages.
+
+        Args:
+            documents: Iterable of ``ContextDocument``, memory search dicts, or strings.
+            query: Optional trailing question/prompt appended after the evidence block.
+            budget_tokens: Token budget; defaults to ``max_input_tokens`` or
+                ``get_safe_prompt_chars() // avg_chars_per_token``.
+            untrusted_sources: Wrap passages in nonce-isolated XML boundaries.
+            dedup_threshold: 3-gram word-shingle Jaccard threshold for duplicate removal.
+            diversity_floor: Optional chronological diversity slots preserved when
+                retriever scores have low spread.
+            force_pack: Override the small-context bypass gate.
+            deterministic_nonce: Derive deterministic boundary nonces for reproducible tests.
+            config: Optional explicit ``ContextPackingConfig`` overriding scalar kwargs.
+
+        Returns:
+            ``ContextPackingResult`` containing the packed prompt and safety telemetry.
+        """
+        from .context_packing import ContextPackingConfig, pack_context_documents
+
+        if config is None:
+            resolved_budget = budget_tokens
+            if resolved_budget is None:
+                if self.max_input_tokens is not None and self.max_input_tokens > 0:
+                    resolved_budget = self.max_input_tokens
+                else:
+                    resolved_budget = max(
+                        1,
+                        self.get_safe_prompt_chars() // max(1, self.avg_chars_per_token),
+                    )
+            config = ContextPackingConfig(
+                budget_tokens=resolved_budget,
+                chars_per_token=max(1, self.avg_chars_per_token),
+                dedup_threshold=dedup_threshold,
+                untrusted_sources=untrusted_sources,
+                force_pack=force_pack,
+                diversity_floor=diversity_floor,
+                deterministic_nonce=deterministic_nonce,
+            )
+
+        return pack_context_documents(documents, query=query, config=config)
+
     def get_safe_prompt_chars(
         self, model: Optional[str] = None, max_output_tokens: Optional[int] = None
     ) -> int:

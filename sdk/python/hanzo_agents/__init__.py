@@ -1,5 +1,12 @@
 from .agent import Agent
 from .base_memory import BaseMemory
+from .context_packing import (
+    ContextDocument,
+    ContextPackingConfig,
+    ContextPackingResult,
+    audit_boundary_integrity,
+    pack_context_documents,
+)
 from .router import AgentRouter
 from .types import (
     AIConfig,
@@ -51,6 +58,12 @@ __all__ = [
     "CompactDiscoveryResponse",
     "DiscoveryResult",
     "AgentRouter",
+    # Evidence-ordering & context packing (HIP-1347)
+    "ContextDocument",
+    "ContextPackingConfig",
+    "ContextPackingResult",
+    "pack_context_documents",
+    "audit_boundary_integrity",
     # Input multimodal classes
     "Text",
     "Image",

@@ -440,6 +440,85 @@ class ScopedMemoryClient:
             filters=filters,
         )
 
+    def pack_search_results(
+        self,
+        results: Sequence[Dict[str, Any]],
+        *,
+        query: Optional[str] = None,
+        budget_tokens: int = 2048,
+        untrusted_sources: bool = True,
+        dedup_threshold: float = 0.65,
+        diversity_floor: int = 0,
+        force_pack: bool = False,
+        deterministic_nonce: bool = False,
+        content_key: str = "content",
+        title_key: str = "title",
+        config: Optional[Any] = None,
+    ) -> Any:
+        """
+        Pack ``similarity_search`` results into an evidence-robust, budget-compliant prompt.
+
+        Applies HIP-1347 gated context packing (deduplication, primacy/recency bookending,
+        strict token budgeting, and nonce-isolated XML boundaries for untrusted text).
+        """
+        from .context_packing import (
+            ContextPackingConfig,
+            normalize_context_documents,
+            pack_context_documents,
+        )
+
+        docs = normalize_context_documents(
+            results,
+            content_key=content_key,
+            title_key=title_key,
+        )
+        packing_config = config or ContextPackingConfig(
+            budget_tokens=budget_tokens,
+            dedup_threshold=dedup_threshold,
+            untrusted_sources=untrusted_sources,
+            force_pack=force_pack,
+            diversity_floor=diversity_floor,
+            deterministic_nonce=deterministic_nonce,
+        )
+        return pack_context_documents(docs, query=query, config=packing_config)
+
+    async def search_packed(
+        self,
+        query_embedding: Union[Sequence[float], Any],
+        *,
+        query: Optional[str] = None,
+        top_k: int = 10,
+        filters: Optional[Dict[str, Any]] = None,
+        budget_tokens: int = 2048,
+        untrusted_sources: bool = True,
+        dedup_threshold: float = 0.65,
+        diversity_floor: int = 0,
+        force_pack: bool = False,
+        deterministic_nonce: bool = False,
+        content_key: str = "content",
+        title_key: str = "title",
+        config: Optional[Any] = None,
+    ) -> Any:
+        """Run ``similarity_search`` in this scope and pack the returned passages."""
+        results = await self.similarity_search(
+            query_embedding,
+            top_k=top_k,
+            filters=filters,
+        )
+        return self.pack_search_results(
+            results,
+            query=query,
+            budget_tokens=budget_tokens,
+            untrusted_sources=untrusted_sources,
+            dedup_threshold=dedup_threshold,
+            diversity_floor=diversity_floor,
+            force_pack=force_pack,
+            deterministic_nonce=deterministic_nonce,
+            content_key=content_key,
+            title_key=title_key,
+            config=config,
+        )
+
     def on_change(self, patterns: Union[str, List[str]]):
         """
         Decorator for subscribing to memory change events in this scope.
