@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 
 	"github.com/hanzoai/agents/control-plane/internal/logger"
 	"github.com/hanzoai/agents/control-plane/pkg/types"
@@ -440,19 +440,19 @@ func (h *DIDHandlers) GetDIDDocument(c *gin.Context) {
 }
 
 // RegisterRoutes registers all DID-related routes.
-func (h *DIDHandlers) RegisterRoutes(router zip.Router, bridge func(gin.HandlerFunc) zip.Handler) {
+func (h *DIDHandlers) RegisterRoutes(router *zip.Group, bridge func(gin.HandlerFunc) zip.Handler) {
 	didGroup := router.Group("/did")
 	{
-		didGroup.Post("/register", bridge(h.RegisterAgent))
-		didGroup.Get("/resolve/:did", bridge(h.ResolveDID))
-		didGroup.Post("/verify", bridge(h.VerifyVC))
-		didGroup.Get("/workflow/:workflow_id/vc-chain", bridge(h.GetWorkflowVCChain))
-		didGroup.Post("/workflow/:workflow_id/vc", bridge(h.CreateWorkflowVC))
-		didGroup.Get("/status", bridge(h.GetDIDStatus))
-		didGroup.Get("/export/vcs", bridge(h.ExportVCs))
-		didGroup.Get("/document/:did", bridge(h.GetDIDDocument))
+		didGroup.Raw("POST", "/register", bridge(h.RegisterAgent))
+		didGroup.Raw("GET", "/resolve/:did", bridge(h.ResolveDID))
+		didGroup.Raw("POST", "/verify", bridge(h.VerifyVC))
+		didGroup.Raw("GET", "/workflow/:workflow_id/vc-chain", bridge(h.GetWorkflowVCChain))
+		didGroup.Raw("POST", "/workflow/:workflow_id/vc", bridge(h.CreateWorkflowVC))
+		didGroup.Raw("GET", "/status", bridge(h.GetDIDStatus))
+		didGroup.Raw("GET", "/export/vcs", bridge(h.ExportVCs))
+		didGroup.Raw("GET", "/document/:did", bridge(h.GetDIDDocument))
 	}
 
 	// Execution VC endpoint (separate from DID group to match Python SDK expectations)
-	router.Post("/execution/vc", bridge(h.CreateExecutionVC))
+	router.Raw("POST", "/execution/vc", bridge(h.CreateExecutionVC))
 }

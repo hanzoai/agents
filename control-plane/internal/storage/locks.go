@@ -9,7 +9,7 @@ import (
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
 	"github.com/google/uuid"
-	"github.com/luxfi/zapdb"
+	"lux.network/zapdb"
 )
 
 const (

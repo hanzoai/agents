@@ -10,7 +10,7 @@ import (
 	"github.com/hanzoai/agents/control-plane/internal/logger"
 	"github.com/hanzoai/agents/control-plane/internal/storage"
 	"github.com/hanzoai/agents/control-plane/pkg/types"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // IdentityHandlers handles identity and credential UI endpoints
@@ -544,16 +544,16 @@ func (h *IdentityHandlers) SearchCredentials(c *gin.Context) {
 }
 
 // RegisterRoutes registers all identity UI routes
-func (h *IdentityHandlers) RegisterRoutes(router zip.Router, bridge func(gin.HandlerFunc) zip.Handler) {
+func (h *IdentityHandlers) RegisterRoutes(router *zip.Group, bridge func(gin.HandlerFunc) zip.Handler) {
 	identity := router.Group("/identity")
 	{
 		// DID Explorer endpoints
-		identity.Get("/dids/stats", bridge(h.GetDIDStats))
-		identity.Get("/dids/search", bridge(h.SearchDIDs))
-		identity.Get("/agents", bridge(h.ListAgents))
-		identity.Get("/agents/:agent_id/details", bridge(h.GetAgentDetails))
+		identity.Raw("GET", "/dids/stats", bridge(h.GetDIDStats))
+		identity.Raw("GET", "/dids/search", bridge(h.SearchDIDs))
+		identity.Raw("GET", "/agents", bridge(h.ListAgents))
+		identity.Raw("GET", "/agents/:agent_id/details", bridge(h.GetAgentDetails))
 
 		// Credentials endpoints
-		identity.Get("/credentials/search", bridge(h.SearchCredentials))
+		identity.Raw("GET", "/credentials/search", bridge(h.SearchCredentials))
 	}
 }

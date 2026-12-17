@@ -24,7 +24,7 @@ import (
 	"github.com/hanzoai/sqlite"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib" // Import pgx driver for PostgreSQL
-	"github.com/luxfi/zapdb"
+	"lux.network/zapdb"
 )
 
 // Custom error types for data integrity issues

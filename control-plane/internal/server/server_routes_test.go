@@ -16,8 +16,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
-	"github.com/zap-proto/fiber/v3"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/fiber/v3"
+	"zap-proto.io/zip"
 )
 
 // stubStorage implements storage.StorageProvider with minimal functionality for testing

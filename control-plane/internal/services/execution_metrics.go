@@ -6,7 +6,7 @@ import (
 
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 )
 
 var (

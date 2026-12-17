@@ -15,7 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hanzoai/agents/control-plane/internal/logger"
 	"github.com/hanzoai/agents/control-plane/pkg/types"
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 )
 
 // AgentLister is the minimal dependency required for discovery.

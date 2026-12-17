@@ -11,7 +11,7 @@ import (
 
 	"github.com/hanzoai/agents/control-plane/pkg/types"
 
-	"github.com/luxfi/zapdb"
+	"lux.network/zapdb"
 )
 
 const (

@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 //go:embed dist/* dist/**
@@ -55,10 +55,10 @@ func RegisterUIRoutes(app *zip.App) {
 	// Content-Type, Content-Length, Last-Modified, HEAD and If-Modified-Since
 	// are all handled rather than left to the caller.
 	ui := zip.Static(uiFS, zip.WithIndex("index.html"), zip.WithFallback("index.html"))
-	app.Get("/ui/*", ui)
-	app.Head("/ui/*", ui)
+	app.Raw("GET", "/ui/*", ui)
+	app.Raw("HEAD", "/ui/*", ui)
 
-	app.Get("/", func(c *zip.Ctx) error {
+	app.Raw("GET", "/", func(c *zip.Ctx) error {
 		return c.Redirect(http.StatusMovedPermanently, "/ui/")
 	})
 

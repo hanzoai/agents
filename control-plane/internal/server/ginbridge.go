@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // This file is the ONE seam between zip's router and the service's existing

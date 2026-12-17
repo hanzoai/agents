@@ -10,8 +10,8 @@ import (
 
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
-	"github.com/zap-proto/fiber/v3"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/fiber/v3"
+	"zap-proto.io/zip"
 )
 
 // TestGinBridge pins the seam between zip's router and the service's gin
@@ -38,16 +38,16 @@ func TestGinBridge(t *testing.T) {
 		},
 	))
 
-	app.Get("/nodes/:node_id/status", ginHandler(func(c *gin.Context) {
+	app.Raw("GET", "/nodes/:node_id/status", ginHandler(func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"id": c.Param("node_id")})
 	}))
-	app.Get("/secret", ginHandler(func(c *gin.Context) {
+	app.Raw("GET", "/secret", ginHandler(func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"ok": true})
 	}))
-	app.Get("/teapot", ginHandler(func(c *gin.Context) {
+	app.Raw("GET", "/teapot", ginHandler(func(c *gin.Context) {
 		c.JSON(http.StatusTeapot, gin.H{"err": "nope"})
 	}))
-	app.Get("/stream", ginHandler(func(c *gin.Context) {
+	app.Raw("GET", "/stream", ginHandler(func(c *gin.Context) {
 		c.Header("Content-Type", "text/event-stream")
 		f, _ := c.Writer.(http.Flusher)
 		for i := 0; i < 3; i++ {

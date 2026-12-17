@@ -30,9 +30,9 @@ import (
 
 	"github.com/gin-contrib/cors" // CORS middleware
 	"github.com/gin-gonic/gin"
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 	"github.com/zap-proto/go/transport"
-	"github.com/zap-proto/zip"
+	"zap-proto.io/zip"
 )
 
 // HanzoAgentsServer represents the core HanzoAgents orchestration service.
@@ -622,10 +622,10 @@ func (s *HanzoAgentsServer) setupRoutes() {
 	}
 
 	// Expose Prometheus metrics
-	s.App.Get("/metrics", scrape)
+	s.App.Raw("GET", "/metrics", scrape)
 
 	// Public health check endpoint for load balancers and container orchestration (e.g., Railway, K8s)
-	s.App.Get("/health", ginHandler(s.healthCheckHandler))
+	s.App.Raw("GET", "/health", ginHandler(s.healthCheckHandler))
 
 	// Serve UI files - embedded or filesystem based on availability
 	if s.config.UI.Enabled {
@@ -673,11 +673,11 @@ func (s *HanzoAgentsServer) setupRoutes() {
 			// itself. It also fails closed on traversal, which http.Dir does not.
 			staticUI := zip.Static(os.DirFS(distPath),
 				zip.WithIndex("index.html"), zip.WithFallback("index.html"))
-			s.App.Get("/ui/*", staticUI)
-			s.App.Head("/ui/*", staticUI)
+			s.App.Raw("GET", "/ui/*", staticUI)
+			s.App.Raw("HEAD", "/ui/*", staticUI)
 
 			// Root redirect
-			s.App.Get("/", func(c *zip.Ctx) error {
+			s.App.Raw("GET", "/", func(c *zip.Ctx) error {
 				return c.Redirect(http.StatusMovedPermanently, "/ui/")
 			})
 
@@ -694,40 +694,40 @@ func (s *HanzoAgentsServer) setupRoutes() {
 			{
 				// Package API endpoints
 				packagesHandler := ui.NewPackageHandler(s.storage)
-				agents.Get("/packages", ginHandler(packagesHandler.ListPackagesHandler))
-				agents.Get("/packages/:packageId/details", ginHandler(packagesHandler.GetPackageDetailsHandler))
+				agents.Raw("GET", "/packages", ginHandler(packagesHandler.ListPackagesHandler))
+				agents.Raw("GET", "/packages/:packageId/details", ginHandler(packagesHandler.GetPackageDetailsHandler))
 
 				// Agent lifecycle management endpoints
 				lifecycleHandler := ui.NewLifecycleHandler(s.storage, s.agentService)
-				agents.Get("/running", ginHandler(lifecycleHandler.ListRunningAgentsHandler))
+				agents.Raw("GET", "/running", ginHandler(lifecycleHandler.ListRunningAgentsHandler))
 
 				// Individual agent operations
-				agents.Get("/:agentId/details", ginHandler(func(c *gin.Context) {
+				agents.Raw("GET", "/:agentId/details", ginHandler(func(c *gin.Context) {
 					// TODO: Implement agent details
 					c.JSON(http.StatusOK, gin.H{"message": "Agent details endpoint"})
 				}))
-				agents.Get("/:agentId/status", ginHandler(lifecycleHandler.GetAgentStatusHandler))
-				agents.Post("/:agentId/start", ginHandler(lifecycleHandler.StartAgentHandler))
-				agents.Post("/:agentId/stop", ginHandler(lifecycleHandler.StopAgentHandler))
-				agents.Post("/:agentId/reconcile", ginHandler(lifecycleHandler.ReconcileAgentHandler))
+				agents.Raw("GET", "/:agentId/status", ginHandler(lifecycleHandler.GetAgentStatusHandler))
+				agents.Raw("POST", "/:agentId/start", ginHandler(lifecycleHandler.StartAgentHandler))
+				agents.Raw("POST", "/:agentId/stop", ginHandler(lifecycleHandler.StopAgentHandler))
+				agents.Raw("POST", "/:agentId/reconcile", ginHandler(lifecycleHandler.ReconcileAgentHandler))
 
 				// Configuration endpoints
 				configHandler := ui.NewConfigHandler(s.storage)
-				agents.Get("/:agentId/config/schema", ginHandler(configHandler.GetConfigSchemaHandler))
-				agents.Get("/:agentId/config", ginHandler(configHandler.GetConfigHandler))
-				agents.Post("/:agentId/config", ginHandler(configHandler.SetConfigHandler))
+				agents.Raw("GET", "/:agentId/config/schema", ginHandler(configHandler.GetConfigSchemaHandler))
+				agents.Raw("GET", "/:agentId/config", ginHandler(configHandler.GetConfigHandler))
+				agents.Raw("POST", "/:agentId/config", ginHandler(configHandler.SetConfigHandler))
 
 				// Environment file endpoints
 				envHandler := ui.NewEnvHandler(s.storage, s.agentService, s.hanzoAgentsHome)
-				agents.Get("/:agentId/env", ginHandler(envHandler.GetEnvHandler))
-				agents.Put("/:agentId/env", ginHandler(envHandler.PutEnvHandler))
-				agents.Patch("/:agentId/env", ginHandler(envHandler.PatchEnvHandler))
-				agents.Delete("/:agentId/env/:key", ginHandler(envHandler.DeleteEnvVarHandler))
+				agents.Raw("GET", "/:agentId/env", ginHandler(envHandler.GetEnvHandler))
+				agents.Raw("PUT", "/:agentId/env", ginHandler(envHandler.PutEnvHandler))
+				agents.Raw("PATCH", "/:agentId/env", ginHandler(envHandler.PatchEnvHandler))
+				agents.Raw("DELETE", "/:agentId/env/:key", ginHandler(envHandler.DeleteEnvVarHandler))
 
 				// Agent execution history endpoints
 				agentExecutionHandler := ui.NewExecutionHandler(s.storage, s.payloadStore, s.webhookDispatcher)
-				agents.Get("/:agentId/executions", ginHandler(agentExecutionHandler.ListExecutionsHandler))
-				agents.Get("/:agentId/executions/:executionId", ginHandler(agentExecutionHandler.GetExecutionDetailsHandler))
+				agents.Raw("GET", "/:agentId/executions", ginHandler(agentExecutionHandler.ListExecutionsHandler))
+				agents.Raw("GET", "/:agentId/executions/:executionId", ginHandler(agentExecutionHandler.GetExecutionDetailsHandler))
 			}
 
 			// Nodes management group - All node-related operations
@@ -735,30 +735,30 @@ func (s *HanzoAgentsServer) setupRoutes() {
 			{
 				// Nodes UI endpoints
 				uiNodesHandler := ui.NewNodesHandler(s.uiService)
-				nodes.Get("/summary", ginHandler(uiNodesHandler.GetNodesSummaryHandler))
-				nodes.Get("/events", ginHandler(uiNodesHandler.StreamNodeEventsHandler))
+				nodes.Raw("GET", "/summary", ginHandler(uiNodesHandler.GetNodesSummaryHandler))
+				nodes.Raw("GET", "/events", ginHandler(uiNodesHandler.StreamNodeEventsHandler))
 
 				// Unified status endpoints
-				nodes.Get("/:nodeId/status", ginHandler(uiNodesHandler.GetNodeStatusHandler))
-				nodes.Post("/:nodeId/status/refresh", ginHandler(uiNodesHandler.RefreshNodeStatusHandler))
-				nodes.Post("/status/bulk", ginHandler(uiNodesHandler.BulkNodeStatusHandler))
-				nodes.Post("/status/refresh", ginHandler(uiNodesHandler.RefreshAllNodeStatusHandler))
+				nodes.Raw("GET", "/:nodeId/status", ginHandler(uiNodesHandler.GetNodeStatusHandler))
+				nodes.Raw("POST", "/:nodeId/status/refresh", ginHandler(uiNodesHandler.RefreshNodeStatusHandler))
+				nodes.Raw("POST", "/status/bulk", ginHandler(uiNodesHandler.BulkNodeStatusHandler))
+				nodes.Raw("POST", "/status/refresh", ginHandler(uiNodesHandler.RefreshAllNodeStatusHandler))
 
 				// Individual node operations
-				nodes.Get("/:nodeId/details", ginHandler(uiNodesHandler.GetNodeDetailsHandler))
+				nodes.Raw("GET", "/:nodeId/details", ginHandler(uiNodesHandler.GetNodeDetailsHandler))
 
 				// DID and VC management endpoints for nodes
 				didHandler := ui.NewDIDHandler(s.storage, s.didService, s.vcService)
-				nodes.Get("/:nodeId/did", ginHandler(didHandler.GetNodeDIDHandler))
-				nodes.Get("/:nodeId/vc-status", ginHandler(didHandler.GetNodeVCStatusHandler))
+				nodes.Raw("GET", "/:nodeId/did", ginHandler(didHandler.GetNodeDIDHandler))
+				nodes.Raw("GET", "/:nodeId/vc-status", ginHandler(didHandler.GetNodeVCStatusHandler))
 
 				// MCP management endpoints for nodes
 				mcpHandler := ui.NewMCPHandler(s.uiService, s.agentClient)
-				nodes.Get("/:nodeId/mcp/health", ginHandler(mcpHandler.GetMCPHealthHandler))
-				nodes.Get("/:nodeId/mcp/events", ginHandler(mcpHandler.GetMCPEventsHandler))
-				nodes.Get("/:nodeId/mcp/metrics", ginHandler(mcpHandler.GetMCPMetricsHandler))
-				nodes.Post("/:nodeId/mcp/servers/:alias/restart", ginHandler(mcpHandler.RestartMCPServerHandler))
-				nodes.Get("/:nodeId/mcp/servers/:alias/tools", ginHandler(mcpHandler.GetMCPToolsHandler))
+				nodes.Raw("GET", "/:nodeId/mcp/health", ginHandler(mcpHandler.GetMCPHealthHandler))
+				nodes.Raw("GET", "/:nodeId/mcp/events", ginHandler(mcpHandler.GetMCPEventsHandler))
+				nodes.Raw("GET", "/:nodeId/mcp/metrics", ginHandler(mcpHandler.GetMCPMetricsHandler))
+				nodes.Raw("POST", "/:nodeId/mcp/servers/:alias/restart", ginHandler(mcpHandler.RestartMCPServerHandler))
+				nodes.Raw("GET", "/:nodeId/mcp/servers/:alias/tools", ginHandler(mcpHandler.GetMCPToolsHandler))
 			}
 
 			// Executions management group
@@ -766,93 +766,93 @@ func (s *HanzoAgentsServer) setupRoutes() {
 			{
 				// Executions UI endpoints
 				uiExecutionsHandler := ui.NewExecutionHandler(s.storage, s.payloadStore, s.webhookDispatcher)
-				executions.Get("/summary", ginHandler(uiExecutionsHandler.GetExecutionsSummaryHandler))
-				executions.Get("/stats", ginHandler(uiExecutionsHandler.GetExecutionStatsHandler))
-				executions.Get("/enhanced", ginHandler(uiExecutionsHandler.GetEnhancedExecutionsHandler))
-				executions.Get("/events", ginHandler(uiExecutionsHandler.StreamExecutionEventsHandler))
+				executions.Raw("GET", "/summary", ginHandler(uiExecutionsHandler.GetExecutionsSummaryHandler))
+				executions.Raw("GET", "/stats", ginHandler(uiExecutionsHandler.GetExecutionStatsHandler))
+				executions.Raw("GET", "/enhanced", ginHandler(uiExecutionsHandler.GetEnhancedExecutionsHandler))
+				executions.Raw("GET", "/events", ginHandler(uiExecutionsHandler.StreamExecutionEventsHandler))
 
 				// Timeline endpoint for hourly aggregated data
 				timelineHandler := ui.NewExecutionTimelineHandler(s.storage)
-				executions.Get("/timeline", ginHandler(timelineHandler.GetExecutionTimelineHandler))
+				executions.Raw("GET", "/timeline", ginHandler(timelineHandler.GetExecutionTimelineHandler))
 
 				// Recent activity endpoint
 				recentActivityHandler := ui.NewRecentActivityHandler(s.storage)
-				executions.Get("/recent", ginHandler(recentActivityHandler.GetRecentActivityHandler))
+				executions.Raw("GET", "/recent", ginHandler(recentActivityHandler.GetRecentActivityHandler))
 
 				// Individual execution operations
-				executions.Get("/:execution_id/details", ginHandler(uiExecutionsHandler.GetExecutionDetailsGlobalHandler))
-				executions.Post("/:execution_id/webhook/retry", ginHandler(uiExecutionsHandler.RetryExecutionWebhookHandler))
+				executions.Raw("GET", "/:execution_id/details", ginHandler(uiExecutionsHandler.GetExecutionDetailsGlobalHandler))
+				executions.Raw("POST", "/:execution_id/webhook/retry", ginHandler(uiExecutionsHandler.RetryExecutionWebhookHandler))
 
 				// Execution notes endpoints for UI
-				executions.Post("/note", ginHandler(handlers.AddExecutionNoteHandler(s.storage)))
-				executions.Get("/:execution_id/notes", ginHandler(handlers.GetExecutionNotesHandler(s.storage)))
+				executions.Raw("POST", "/note", ginHandler(handlers.AddExecutionNoteHandler(s.storage)))
+				executions.Raw("GET", "/:execution_id/notes", ginHandler(handlers.GetExecutionNotesHandler(s.storage)))
 
 				// DID and VC management endpoints for executions
 				didHandler := ui.NewDIDHandler(s.storage, s.didService, s.vcService)
-				executions.Get("/:execution_id/vc", ginHandler(didHandler.GetExecutionVCHandler))
-				executions.Get("/:execution_id/vc-status", ginHandler(didHandler.GetExecutionVCStatusHandler))
-				executions.Post("/:execution_id/verify-vc", ginHandler(didHandler.VerifyExecutionVCComprehensiveHandler))
+				executions.Raw("GET", "/:execution_id/vc", ginHandler(didHandler.GetExecutionVCHandler))
+				executions.Raw("GET", "/:execution_id/vc-status", ginHandler(didHandler.GetExecutionVCStatusHandler))
+				executions.Raw("POST", "/:execution_id/verify-vc", ginHandler(didHandler.VerifyExecutionVCComprehensiveHandler))
 			}
 
 			// Workflows management group
 			workflows := uiAPI.Group("/workflows")
 			{
-				workflows.Get("/:workflowId/dag", ginHandler(handlers.GetWorkflowDAGHandler(s.storage)))
-				workflows.Delete("/:workflowId/cleanup", ginHandler(handlers.CleanupWorkflowHandler(s.storage)))
+				workflows.Raw("GET", "/:workflowId/dag", ginHandler(handlers.GetWorkflowDAGHandler(s.storage)))
+				workflows.Raw("DELETE", "/:workflowId/cleanup", ginHandler(handlers.CleanupWorkflowHandler(s.storage)))
 				didHandler := ui.NewDIDHandler(s.storage, s.didService, s.vcService)
-				workflows.Post("/vc-status", ginHandler(didHandler.GetWorkflowVCStatusBatchHandler))
-				workflows.Get("/:workflowId/vc-chain", ginHandler(didHandler.GetWorkflowVCChainHandler))
-				workflows.Post("/:workflowId/verify-vc", ginHandler(didHandler.VerifyWorkflowVCComprehensiveHandler))
+				workflows.Raw("POST", "/vc-status", ginHandler(didHandler.GetWorkflowVCStatusBatchHandler))
+				workflows.Raw("GET", "/:workflowId/vc-chain", ginHandler(didHandler.GetWorkflowVCChainHandler))
+				workflows.Raw("POST", "/:workflowId/verify-vc", ginHandler(didHandler.VerifyWorkflowVCComprehensiveHandler))
 
 				// Workflow notes SSE streaming
 				workflowNotesHandler := ui.NewExecutionHandler(s.storage, s.payloadStore, s.webhookDispatcher)
-				workflows.Get("/:workflowId/notes/events", ginHandler(workflowNotesHandler.StreamWorkflowNodeNotesHandler))
+				workflows.Raw("GET", "/:workflowId/notes/events", ginHandler(workflowNotesHandler.StreamWorkflowNodeNotesHandler))
 			}
 
 			// Reasoners management group
 			reasoners := uiAPI.Group("/reasoners")
 			{
 				reasonersHandler := ui.NewReasonersHandler(s.storage)
-				reasoners.Get("/all", ginHandler(reasonersHandler.GetAllReasonersHandler))
-				reasoners.Get("/events", ginHandler(reasonersHandler.StreamReasonerEventsHandler))
-				reasoners.Get("/:reasonerId/details", ginHandler(reasonersHandler.GetReasonerDetailsHandler))
-				reasoners.Get("/:reasonerId/metrics", ginHandler(reasonersHandler.GetPerformanceMetricsHandler))
-				reasoners.Get("/:reasonerId/executions", ginHandler(reasonersHandler.GetExecutionHistoryHandler))
-				reasoners.Get("/:reasonerId/templates", ginHandler(reasonersHandler.GetExecutionTemplatesHandler))
-				reasoners.Post("/:reasonerId/templates", ginHandler(reasonersHandler.SaveExecutionTemplateHandler))
+				reasoners.Raw("GET", "/all", ginHandler(reasonersHandler.GetAllReasonersHandler))
+				reasoners.Raw("GET", "/events", ginHandler(reasonersHandler.StreamReasonerEventsHandler))
+				reasoners.Raw("GET", "/:reasonerId/details", ginHandler(reasonersHandler.GetReasonerDetailsHandler))
+				reasoners.Raw("GET", "/:reasonerId/metrics", ginHandler(reasonersHandler.GetPerformanceMetricsHandler))
+				reasoners.Raw("GET", "/:reasonerId/executions", ginHandler(reasonersHandler.GetExecutionHistoryHandler))
+				reasoners.Raw("GET", "/:reasonerId/templates", ginHandler(reasonersHandler.GetExecutionTemplatesHandler))
+				reasoners.Raw("POST", "/:reasonerId/templates", ginHandler(reasonersHandler.SaveExecutionTemplateHandler))
 			}
 
 			// MCP system-wide endpoints
 			mcp := uiAPI.Group("/mcp")
 			{
 				mcpHandler := ui.NewMCPHandler(s.uiService, s.agentClient)
-				mcp.Get("/status", ginHandler(mcpHandler.GetMCPStatusHandler))
+				mcp.Raw("GET", "/status", ginHandler(mcpHandler.GetMCPStatusHandler))
 			}
 
 			// Dashboard endpoints
 			dashboard := uiAPI.Group("/dashboard")
 			{
 				dashboardHandler := ui.NewDashboardHandler(s.storage, s.agentService)
-				dashboard.Get("/summary", ginHandler(dashboardHandler.GetDashboardSummaryHandler))
-				dashboard.Get("/enhanced", ginHandler(dashboardHandler.GetEnhancedDashboardSummaryHandler))
+				dashboard.Raw("GET", "/summary", ginHandler(dashboardHandler.GetDashboardSummaryHandler))
+				dashboard.Raw("GET", "/enhanced", ginHandler(dashboardHandler.GetEnhancedDashboardSummaryHandler))
 			}
 
 			// DID system-wide endpoints
 			did := uiAPI.Group("/did")
 			{
 				didHandler := ui.NewDIDHandler(s.storage, s.didService, s.vcService)
-				did.Get("/status", ginHandler(didHandler.GetDIDSystemStatusHandler))
-				did.Get("/export/vcs", ginHandler(didHandler.ExportVCsHandler))
-				did.Get("/:did/resolution-bundle", ginHandler(didHandler.GetDIDResolutionBundleHandler))
-				did.Get("/:did/resolution-bundle/download", ginHandler(didHandler.DownloadDIDResolutionBundleHandler))
+				did.Raw("GET", "/status", ginHandler(didHandler.GetDIDSystemStatusHandler))
+				did.Raw("GET", "/export/vcs", ginHandler(didHandler.ExportVCsHandler))
+				did.Raw("GET", "/:did/resolution-bundle", ginHandler(didHandler.GetDIDResolutionBundleHandler))
+				did.Raw("GET", "/:did/resolution-bundle/download", ginHandler(didHandler.DownloadDIDResolutionBundleHandler))
 			}
 
 			// VC system-wide endpoints
 			vc := uiAPI.Group("/vc")
 			{
 				didHandler := ui.NewDIDHandler(s.storage, s.didService, s.vcService)
-				vc.Get("/:vcId/download", ginHandler(didHandler.DownloadVCHandler))
-				vc.Post("/verify", ginHandler(didHandler.VerifyVCHandler))
+				vc.Raw("GET", "/:vcId/download", ginHandler(didHandler.DownloadVCHandler))
+				vc.Raw("POST", "/verify", ginHandler(didHandler.VerifyVCHandler))
 			}
 
 			// Identity & Trust endpoints (DID Explorer and Credentials)
@@ -863,8 +863,8 @@ func (s *HanzoAgentsServer) setupRoutes() {
 		uiAPIV2 := s.App.Group("/v2/ui")
 		{
 			workflowRunsHandler := ui.NewWorkflowRunHandler(s.storage)
-			uiAPIV2.Get("/workflow-runs", ginHandler(workflowRunsHandler.ListWorkflowRunsHandler))
-			uiAPIV2.Get("/workflow-runs/:run_id", ginHandler(workflowRunsHandler.GetWorkflowRunDetailHandler))
+			uiAPIV2.Raw("GET", "/workflow-runs", ginHandler(workflowRunsHandler.ListWorkflowRunsHandler))
+			uiAPIV2.Raw("GET", "/workflow-runs/:run_id", ginHandler(workflowRunsHandler.GetWorkflowRunDetailHandler))
 		}
 	}
 
@@ -872,79 +872,79 @@ func (s *HanzoAgentsServer) setupRoutes() {
 	agentAPI := s.App.Group("/v1")
 	{
 		// Health check endpoint for container orchestration
-		agentAPI.Get("/health", ginHandler(s.healthCheckHandler))
+		agentAPI.Raw("GET", "/health", ginHandler(s.healthCheckHandler))
 
 		// Discovery endpoints
 		discovery := agentAPI.Group("/discovery")
 		{
-			discovery.Get("/capabilities", ginHandler(handlers.DiscoveryCapabilitiesHandler(s.storage)))
+			discovery.Raw("GET", "/capabilities", ginHandler(handlers.DiscoveryCapabilitiesHandler(s.storage)))
 		}
 
 		// Node management endpoints
-		agentAPI.Post("/nodes/register", ginHandler(handlers.RegisterNodeHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
-		agentAPI.Post("/nodes", ginHandler(handlers.RegisterNodeHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
-		agentAPI.Post("/nodes/register-serverless", ginHandler(handlers.RegisterServerlessAgentHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
-		agentAPI.Get("/nodes", ginHandler(handlers.ListNodesHandler(s.storage)))
-		agentAPI.Get("/nodes/:node_id", ginHandler(handlers.GetNodeHandler(s.storage)))
-		agentAPI.Post("/nodes/:node_id/heartbeat", ginHandler(handlers.HeartbeatHandler(s.storage, s.uiService, s.healthMonitor, s.statusManager, s.presenceManager)))
-		agentAPI.Delete("/nodes/:node_id/monitoring", ginHandler(s.unregisterAgentFromMonitoring))
+		agentAPI.Raw("POST", "/nodes/register", ginHandler(handlers.RegisterNodeHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
+		agentAPI.Raw("POST", "/nodes", ginHandler(handlers.RegisterNodeHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
+		agentAPI.Raw("POST", "/nodes/register-serverless", ginHandler(handlers.RegisterServerlessAgentHandler(s.storage, s.uiService, s.didService, s.presenceManager)))
+		agentAPI.Raw("GET", "/nodes", ginHandler(handlers.ListNodesHandler(s.storage)))
+		agentAPI.Raw("GET", "/nodes/:node_id", ginHandler(handlers.GetNodeHandler(s.storage)))
+		agentAPI.Raw("POST", "/nodes/:node_id/heartbeat", ginHandler(handlers.HeartbeatHandler(s.storage, s.uiService, s.healthMonitor, s.statusManager, s.presenceManager)))
+		agentAPI.Raw("DELETE", "/nodes/:node_id/monitoring", ginHandler(s.unregisterAgentFromMonitoring))
 
 		// New unified status API endpoints
-		agentAPI.Get("/nodes/:node_id/status", ginHandler(handlers.GetNodeStatusHandler(s.statusManager)))
-		agentAPI.Post("/nodes/:node_id/status/refresh", ginHandler(handlers.RefreshNodeStatusHandler(s.statusManager)))
-		agentAPI.Post("/nodes/status/bulk", ginHandler(handlers.BulkNodeStatusHandler(s.statusManager, s.storage)))
-		agentAPI.Post("/nodes/status/refresh", ginHandler(handlers.RefreshAllNodeStatusHandler(s.statusManager, s.storage)))
+		agentAPI.Raw("GET", "/nodes/:node_id/status", ginHandler(handlers.GetNodeStatusHandler(s.statusManager)))
+		agentAPI.Raw("POST", "/nodes/:node_id/status/refresh", ginHandler(handlers.RefreshNodeStatusHandler(s.statusManager)))
+		agentAPI.Raw("POST", "/nodes/status/bulk", ginHandler(handlers.BulkNodeStatusHandler(s.statusManager, s.storage)))
+		agentAPI.Raw("POST", "/nodes/status/refresh", ginHandler(handlers.RefreshAllNodeStatusHandler(s.statusManager, s.storage)))
 
 		// Enhanced lifecycle management endpoints
-		agentAPI.Post("/nodes/:node_id/start", ginHandler(handlers.StartNodeHandler(s.statusManager, s.storage)))
-		agentAPI.Post("/nodes/:node_id/stop", ginHandler(handlers.StopNodeHandler(s.statusManager, s.storage)))
-		agentAPI.Post("/nodes/:node_id/lifecycle/status", ginHandler(handlers.UpdateLifecycleStatusHandler(s.storage, s.uiService, s.statusManager)))
-		agentAPI.Patch("/nodes/:node_id/status", ginHandler(handlers.NodeStatusLeaseHandler(s.storage, s.statusManager, s.presenceManager, handlers.DefaultLeaseTTL)))
-		agentAPI.Post("/nodes/:node_id/actions/ack", ginHandler(handlers.NodeActionAckHandler(s.storage, s.presenceManager, handlers.DefaultLeaseTTL)))
-		agentAPI.Post("/nodes/:node_id/shutdown", ginHandler(handlers.NodeShutdownHandler(s.storage, s.statusManager, s.presenceManager)))
-		agentAPI.Post("/actions/claim", ginHandler(handlers.ClaimActionsHandler(s.storage, s.presenceManager, handlers.DefaultLeaseTTL)))
+		agentAPI.Raw("POST", "/nodes/:node_id/start", ginHandler(handlers.StartNodeHandler(s.statusManager, s.storage)))
+		agentAPI.Raw("POST", "/nodes/:node_id/stop", ginHandler(handlers.StopNodeHandler(s.statusManager, s.storage)))
+		agentAPI.Raw("POST", "/nodes/:node_id/lifecycle/status", ginHandler(handlers.UpdateLifecycleStatusHandler(s.storage, s.uiService, s.statusManager)))
+		agentAPI.Raw("PATCH", "/nodes/:node_id/status", ginHandler(handlers.NodeStatusLeaseHandler(s.storage, s.statusManager, s.presenceManager, handlers.DefaultLeaseTTL)))
+		agentAPI.Raw("POST", "/nodes/:node_id/actions/ack", ginHandler(handlers.NodeActionAckHandler(s.storage, s.presenceManager, handlers.DefaultLeaseTTL)))
+		agentAPI.Raw("POST", "/nodes/:node_id/shutdown", ginHandler(handlers.NodeShutdownHandler(s.storage, s.statusManager, s.presenceManager)))
+		agentAPI.Raw("POST", "/actions/claim", ginHandler(handlers.ClaimActionsHandler(s.storage, s.presenceManager, handlers.DefaultLeaseTTL)))
 
 		// TODO: Add other node routes (DeleteNode)
 
 		// Reasoner execution endpoints (legacy)
-		agentAPI.Post("/reasoners/:reasoner_id", ginHandler(handlers.ExecuteReasonerHandler(s.storage)))
+		agentAPI.Raw("POST", "/reasoners/:reasoner_id", ginHandler(handlers.ExecuteReasonerHandler(s.storage)))
 
 		// Skill execution endpoints (legacy)
-		agentAPI.Post("/skills/:skill_id", ginHandler(handlers.ExecuteSkillHandler(s.storage)))
+		agentAPI.Raw("POST", "/skills/:skill_id", ginHandler(handlers.ExecuteSkillHandler(s.storage)))
 
 		// Unified execution endpoints (path-based)
-		agentAPI.Post("/execute/:target", ginHandler(handlers.ExecuteHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
-		agentAPI.Post("/execute/async/:target", ginHandler(handlers.ExecuteAsyncHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
-		agentAPI.Get("/executions/:execution_id", ginHandler(handlers.GetExecutionStatusHandler(s.storage)))
-		agentAPI.Post("/executions/batch-status", ginHandler(handlers.BatchExecutionStatusHandler(s.storage)))
-		agentAPI.Post("/executions/:execution_id/status", ginHandler(handlers.UpdateExecutionStatusHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
+		agentAPI.Raw("POST", "/execute/:target", ginHandler(handlers.ExecuteHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
+		agentAPI.Raw("POST", "/execute/async/:target", ginHandler(handlers.ExecuteAsyncHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
+		agentAPI.Raw("GET", "/executions/:execution_id", ginHandler(handlers.GetExecutionStatusHandler(s.storage)))
+		agentAPI.Raw("POST", "/executions/batch-status", ginHandler(handlers.BatchExecutionStatusHandler(s.storage)))
+		agentAPI.Raw("POST", "/executions/:execution_id/status", ginHandler(handlers.UpdateExecutionStatusHandler(s.storage, s.payloadStore, s.webhookDispatcher, s.config.HanzoAgents.ExecutionQueue.AgentCallTimeout)))
 
 		// Execution notes endpoints for app.note() feature
-		agentAPI.Post("/executions/note", ginHandler(handlers.AddExecutionNoteHandler(s.storage)))
-		agentAPI.Get("/executions/:execution_id/notes", ginHandler(handlers.GetExecutionNotesHandler(s.storage)))
-		agentAPI.Post("/workflow/executions/events", ginHandler(handlers.WorkflowExecutionEventHandler(s.storage)))
+		agentAPI.Raw("POST", "/executions/note", ginHandler(handlers.AddExecutionNoteHandler(s.storage)))
+		agentAPI.Raw("GET", "/executions/:execution_id/notes", ginHandler(handlers.GetExecutionNotesHandler(s.storage)))
+		agentAPI.Raw("POST", "/workflow/executions/events", ginHandler(handlers.WorkflowExecutionEventHandler(s.storage)))
 
 		// Workflow endpoints will be reintroduced once the simplified execution pipeline lands.
 
 		// Memory endpoints
-		agentAPI.Post("/memory/set", ginHandler(handlers.SetMemoryHandler(s.storage)))
-		agentAPI.Post("/memory/get", ginHandler(handlers.GetMemoryHandler(s.storage)))
-		agentAPI.Post("/memory/delete", ginHandler(handlers.DeleteMemoryHandler(s.storage)))
-		agentAPI.Get("/memory/list", ginHandler(handlers.ListMemoryHandler(s.storage)))
+		agentAPI.Raw("POST", "/memory/set", ginHandler(handlers.SetMemoryHandler(s.storage)))
+		agentAPI.Raw("POST", "/memory/get", ginHandler(handlers.GetMemoryHandler(s.storage)))
+		agentAPI.Raw("POST", "/memory/delete", ginHandler(handlers.DeleteMemoryHandler(s.storage)))
+		agentAPI.Raw("GET", "/memory/list", ginHandler(handlers.ListMemoryHandler(s.storage)))
 
 		// Vector Memory endpoints (RESTful)
-		agentAPI.Post("/memory/vector", ginHandler(handlers.SetVectorHandler(s.storage)))
-		agentAPI.Get("/memory/vector/:key", ginHandler(handlers.GetVectorHandler(s.storage)))
-		agentAPI.Post("/memory/vector/search", ginHandler(handlers.SimilaritySearchHandler(s.storage)))
-		agentAPI.Delete("/memory/vector/:key", ginHandler(handlers.DeleteVectorHandler(s.storage)))
-		agentAPI.Delete("/memory/vector/namespace", ginHandler(handlers.DeleteNamespaceVectorsHandler(s.storage)))
+		agentAPI.Raw("POST", "/memory/vector", ginHandler(handlers.SetVectorHandler(s.storage)))
+		agentAPI.Raw("GET", "/memory/vector/:key", ginHandler(handlers.GetVectorHandler(s.storage)))
+		agentAPI.Raw("POST", "/memory/vector/search", ginHandler(handlers.SimilaritySearchHandler(s.storage)))
+		agentAPI.Raw("DELETE", "/memory/vector/:key", ginHandler(handlers.DeleteVectorHandler(s.storage)))
+		agentAPI.Raw("DELETE", "/memory/vector/namespace", ginHandler(handlers.DeleteNamespaceVectorsHandler(s.storage)))
 
 		// Memory events endpoints. The WebSocket upgrade rides the same seam:
 		// the net/http adaptor supports connection hijack.
 		memoryEventsHandler := handlers.NewMemoryEventsHandler(s.storage)
-		agentAPI.Get("/memory/events/ws", ginHandler(memoryEventsHandler.WebSocketHandler))
-		agentAPI.Get("/memory/events/sse", ginHandler(memoryEventsHandler.SSEHandler))
-		agentAPI.Get("/memory/events/history", ginHandler(handlers.GetEventHistoryHandler(s.storage)))
+		agentAPI.Raw("GET", "/memory/events/ws", ginHandler(memoryEventsHandler.WebSocketHandler))
+		agentAPI.Raw("GET", "/memory/events/sse", ginHandler(memoryEventsHandler.SSEHandler))
+		agentAPI.Raw("GET", "/memory/events/history", ginHandler(handlers.GetEventHistoryHandler(s.storage)))
 
 		// DID/VC endpoints - use service-backed handlers if DID is enabled
 		logger.Logger.Debug().
@@ -962,7 +962,7 @@ func (s *HanzoAgentsServer) setupRoutes() {
 			didHandlers.RegisterRoutes(agentAPI, ginHandler)
 
 			// Add af server DID endpoint
-			agentAPI.Get("/did/hanzo-agents-server", ginHandler(func(c *gin.Context) {
+			agentAPI.Raw("GET", "/did/hanzo-agents-server", ginHandler(func(c *gin.Context) {
 				// Get af server ID dynamically
 				hanzoAgentsServerID, err := s.didService.GetHanzoAgentsServerID()
 				if err != nil {
@@ -1018,14 +1018,14 @@ func (s *HanzoAgentsServer) setupRoutes() {
 		settings := agentAPI.Group("/settings")
 		{
 			obsHandler := ui.NewObservabilityWebhookHandler(s.storage, s.observabilityForwarder)
-			settings.Get("/observability-webhook", ginHandler(obsHandler.GetWebhookHandler))
-			settings.Post("/observability-webhook", ginHandler(obsHandler.SetWebhookHandler))
-			settings.Delete("/observability-webhook", ginHandler(obsHandler.DeleteWebhookHandler))
-			settings.Get("/observability-webhook/status", ginHandler(obsHandler.GetStatusHandler))
-			settings.Post("/observability-webhook/redrive", ginHandler(obsHandler.RedriveHandler))
-			settings.Get("/observability-webhook/dlq", ginHandler(obsHandler.GetDeadLetterQueueHandler))
-			settings.Delete("/observability-webhook/dlq", ginHandler(obsHandler.ClearDeadLetterQueueHandler))
-			settings.Post("/observability-webhook/presets/console", ginHandler(obsHandler.SetConsolePresetHandler))
+			settings.Raw("GET", "/observability-webhook", ginHandler(obsHandler.GetWebhookHandler))
+			settings.Raw("POST", "/observability-webhook", ginHandler(obsHandler.SetWebhookHandler))
+			settings.Raw("DELETE", "/observability-webhook", ginHandler(obsHandler.DeleteWebhookHandler))
+			settings.Raw("GET", "/observability-webhook/status", ginHandler(obsHandler.GetStatusHandler))
+			settings.Raw("POST", "/observability-webhook/redrive", ginHandler(obsHandler.RedriveHandler))
+			settings.Raw("GET", "/observability-webhook/dlq", ginHandler(obsHandler.GetDeadLetterQueueHandler))
+			settings.Raw("DELETE", "/observability-webhook/dlq", ginHandler(obsHandler.ClearDeadLetterQueueHandler))
+			settings.Raw("POST", "/observability-webhook/presets/console", ginHandler(obsHandler.SetConsolePresetHandler))
 		}
 	}
 
@@ -1037,7 +1037,7 @@ func (s *HanzoAgentsServer) setupRoutes() {
 		// rather than "*": it requires at least one character, which leaves
 		// the root route (registered just above, in the same condition) to
 		// win "/". A "/*" catch-all would shadow it.
-		s.App.All("/+", ginHandler(func(c *gin.Context) {
+		s.App.Raw(zip.MethodAll, "/+", ginHandler(func(c *gin.Context) {
 			// Only handle /ui/* paths
 			if strings.HasPrefix(c.Request.URL.Path, "/ui/") {
 				// Check if it's a static asset by looking for common web asset file extensions

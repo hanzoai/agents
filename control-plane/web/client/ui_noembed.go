@@ -2,7 +2,7 @@
 
 package client
 
-import "github.com/zap-proto/zip"
+import "zap-proto.io/zip"
 
 // RegisterUIRoutes is a no-op when the UI is not embedded.
 // The server will serve UI assets from the filesystem when configured.
