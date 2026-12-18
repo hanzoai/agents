@@ -1,6 +1,6 @@
 module github.com/hanzoai/agents/tests/functional/go_agents
 
-go 1.21
+go 1.27.1
 
 replace github.com/hanzoai/agents/sdk/go => ../../../sdk/go
 

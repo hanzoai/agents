@@ -1,6 +1,6 @@
 module github.com/hanzoai/agents/examples/benchmarks/100k-scale/go-bench
 
-go 1.21
+go 1.27.1
 
 require github.com/hanzoai/agents/sdk/go v0.0.0
 
